@@ -35,7 +35,7 @@ defmodule Muex.Mutator.FunctionCall do
           mutations = [build_mutation(nil, "remove #{func}() call", context, line) | mutations]
 
           mutations =
-            if length(args) >= 2 do
+            if swappable?(args) do
               swapped_args = swap_first_two(args)
 
               [
@@ -64,7 +64,7 @@ defmodule Muex.Mutator.FunctionCall do
         ]
 
         mutations =
-          if length(args) >= 2 do
+          if swappable?(args) do
             swapped_args = swap_first_two(args)
 
             [
@@ -131,9 +131,36 @@ defmodule Muex.Mutator.FunctionCall do
       :->,
       :<-,
       :when,
-      :fn
+      :fn,
+      :%{},
+      :%
     ]
   end
+
+  defp swappable?([first, second | _rest]), do: not same_ast?(first, second)
+  defp swappable?(_args), do: false
+
+  defp same_ast?(a, b), do: strip_meta(a) == strip_meta(b)
+
+  defp strip_meta({form, meta, args}) when is_list(meta) and is_list(args) do
+    if Keyword.keyword?(meta) do
+      {strip_meta(form), Keyword.take(meta, [:counter]), Enum.map(args, &strip_meta/1)}
+    else
+      {strip_meta(form), strip_meta(meta), Enum.map(args, &strip_meta/1)}
+    end
+  end
+
+  defp strip_meta({form, meta, context}) when is_list(meta) and is_atom(context) do
+    if Keyword.keyword?(meta) do
+      {strip_meta(form), Keyword.take(meta, [:counter]), context}
+    else
+      {strip_meta(form), strip_meta(meta), context}
+    end
+  end
+
+  defp strip_meta({left, right}), do: {strip_meta(left), strip_meta(right)}
+  defp strip_meta(list) when is_list(list), do: Enum.map(list, &strip_meta/1)
+  defp strip_meta(other), do: other
 
   defp swap_first_two([first, second | rest]) do
     [second, first | rest]

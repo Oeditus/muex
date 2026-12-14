@@ -115,6 +115,57 @@ defmodule Muex.Mutator.FunctionCallTest do
       assert [] = FunctionCall.mutate(ast_fn, context)
       assert [] = FunctionCall.mutate(ast_macro, context)
     end
+
+    test "does not mutate map (%{}) or struct (%) special forms" do
+      map_ast = Code.string_to_quoted!("%{kind: :a, value: v}")
+      struct_ast = Code.string_to_quoted!("%Point{x: x, y: y}")
+      context = %{file: "test.ex"}
+
+      assert [] = FunctionCall.mutate(map_ast, context)
+      assert [] = FunctionCall.mutate(struct_ast, context)
+    end
+
+    test "does not swap map or struct fields when walking a module" do
+      ast =
+        Code.string_to_quoted!("""
+        defmodule Repro do
+          def pattern(%{kind: :a, value: v}), do: {:a, v}
+          def struct_pattern(%Point{x: x, y: y}), do: {x, y}
+        end
+        """)
+
+      mutations = Muex.Mutator.walk(ast, [FunctionCall], %{file: "r.ex"})
+
+      refute Enum.any?(mutations, &(&1.description =~ "%{}"))
+      refute Enum.any?(mutations, &(&1.description =~ "%("))
+    end
+
+    test "skips swapping structurally identical arguments in local calls" do
+      ast =
+        {:foo, [line: 1],
+         [
+           {:bar, [line: 1], [{:x, [line: 1], nil}]},
+           {:bar, [line: 2], [{:x, [line: 2], nil}]}
+         ]}
+
+      mutations = FunctionCall.mutate(ast, %{file: "test.ex"})
+
+      assert [%{ast: nil}] = mutations
+    end
+
+    test "swaps hygienic variables that have different counters" do
+      ast =
+        {:foo, [line: 1],
+         [
+           {:x, [line: 1, counter: 1], Elixir},
+           {:x, [line: 1, counter: 2], Elixir}
+         ]}
+
+      mutations = FunctionCall.mutate(ast, %{file: "test.ex"})
+
+      assert [_, _] = mutations
+      assert Enum.any?(mutations, &(&1.description =~ "swap arguments"))
+    end
   end
 
   describe "mutate/2 - remote function calls" do
@@ -166,6 +217,15 @@ defmodule Muex.Mutator.FunctionCallTest do
                mutations,
                &(&1.ast == {{:., [], [List, :insert_at]}, [line: 8], [:index, :list, :value]})
              )
+    end
+
+    test "skips swapping structurally identical arguments in remote calls" do
+      ast =
+        {{:., [], [Enum, :concat]}, [line: 8], [{:xs, [line: 8], nil}, {:xs, [line: 9], nil}]}
+
+      mutations = FunctionCall.mutate(ast, %{file: "test.ex"})
+
+      assert [%{ast: nil}] = mutations
     end
   end
 
