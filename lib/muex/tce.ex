@@ -65,13 +65,15 @@ defmodule Muex.Tce do
     end
   end
 
-  # Compile under a throwaway name, disassemble, and strip line annotations so
-  # only the behavioural instruction stream remains. The module name is shared
-  # by both sides of a comparison, so it needs no further normalisation.
+  # Compile under a throwaway name, disassemble, and normalize non-behavioural
+  # metadata (line annotations and the module-wide `uniq` hash on `make_fun3`/
+  # `make_fun2`) so only the behavioural instruction stream remains. The module
+  # name is shared by both sides of a comparison, so it needs no further
+  # normalisation.
   defp fingerprint(module_ast, probe) do
     with {:ok, binary} <- compile_binary(module_ast, probe) do
       {:beam_file, _module, _exports, _attrs, _compile_info, code} = :beam_disasm.file(binary)
-      {:ok, strip_lines(code)}
+      {:ok, normalize(code)}
     end
   end
 
@@ -173,15 +175,29 @@ defmodule Muex.Tce do
     :code.delete(module)
   end
 
-  defp strip_lines(list) when is_list(list) do
+  # Strip `{:line, _}` annotations and zero out the `uniq` operand of
+  # `make_fun3`/`make_fun2`. BEAM derives `uniq` from a module-wide hash that
+  # changes whenever line layout or an unrelated function's abstract form
+  # shifts, even when the resulting bytecode is identical. Closure targets
+  # (`mfa`), fun table indices, destinations, captured environments (`env`),
+  # and the compiled closure body functions themselves are all preserved.
+  defp normalize({:make_fun3, mfa, index, _uniq, dst, env}) do
+    {:make_fun3, normalize(mfa), index, 0, normalize(dst), normalize(env)}
+  end
+
+  defp normalize({:make_fun2, mfa, index, _uniq, num_free}) do
+    {:make_fun2, normalize(mfa), index, 0, num_free}
+  end
+
+  defp normalize(list) when is_list(list) do
     list
     |> Enum.reject(&match?({:line, _}, &1))
-    |> Enum.map(&strip_lines/1)
+    |> Enum.map(&normalize/1)
   end
 
-  defp strip_lines(tuple) when is_tuple(tuple) do
-    tuple |> Tuple.to_list() |> strip_lines() |> List.to_tuple()
+  defp normalize(tuple) when is_tuple(tuple) do
+    tuple |> Tuple.to_list() |> normalize() |> List.to_tuple()
   end
 
-  defp strip_lines(other), do: other
+  defp normalize(other), do: other
 end

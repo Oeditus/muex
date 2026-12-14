@@ -129,6 +129,114 @@ defmodule Muex.TceTest do
 
       assert Tce.equivalent?(a, b)
     end
+
+    test "reformatted map pattern swap is equivalent with and without an unrelated closure (issue #42)" do
+      without_closure_orig =
+        quoted("""
+        defmodule Repro do
+          def pattern(%{kind: :a, value: v}), do: {:a, v}
+          def pattern(_), do: :other
+        end
+        """)
+
+      without_closure_mutated = """
+      defmodule Repro do
+        def pattern(%{value: v, kind: :a}) do
+          {:a, v}
+        end
+
+        def pattern(_) do
+          :other
+        end
+      end
+      """
+
+      with_closure_orig =
+        quoted("""
+        defmodule Repro do
+          def pattern(%{kind: :a, value: v}), do: {:a, v}
+          def pattern(_), do: :other
+          def doubled(xs), do: Enum.map(xs, fn x -> x * 2 end)
+        end
+        """)
+
+      with_closure_mutated = """
+      defmodule Repro do
+        def pattern(%{value: v, kind: :a}) do
+          {:a, v}
+        end
+
+        def pattern(_) do
+          :other
+        end
+
+        def doubled(xs) do
+          Enum.map(xs, fn x -> x * 2 end)
+        end
+      end
+      """
+
+      assert Tce.equivalent_source?(without_closure_orig, without_closure_mutated)
+      assert Tce.equivalent_source?(with_closure_orig, with_closure_mutated)
+    end
+
+    test "still detects a changed closure body as NOT equivalent" do
+      a =
+        quoted("""
+        defmodule M do
+          def doubled(xs), do: Enum.map(xs, fn x -> x * 2 end)
+        end
+        """)
+
+      b =
+        quoted("""
+        defmodule M do
+          def doubled(xs), do: Enum.map(xs, fn x -> x * 3 end)
+        end
+        """)
+
+      refute Tce.equivalent?(a, b)
+    end
+
+    test "still detects a changed closure capture as NOT equivalent" do
+      a =
+        quoted("""
+        defmodule M do
+          def adder(x, _z), do: fn y -> x + y end
+        end
+        """)
+
+      b =
+        quoted("""
+        defmodule M do
+          def adder(_x, z), do: fn y -> z + y end
+        end
+        """)
+
+      refute Tce.equivalent?(a, b)
+    end
+
+    test "still detects a changed function capture target as NOT equivalent" do
+      a =
+        quoted("""
+        defmodule M do
+          def f(xs), do: Enum.map(xs, &g/1)
+          def g(x), do: x + 1
+          def h(x), do: x + 1
+        end
+        """)
+
+      b =
+        quoted("""
+        defmodule M do
+          def f(xs), do: Enum.map(xs, &h/1)
+          def g(x), do: x + 1
+          def h(x), do: x + 1
+        end
+        """)
+
+      refute Tce.equivalent?(a, b)
+    end
   end
 
   describe "equivalent?/2 — module-name changes are observable" do
