@@ -514,13 +514,13 @@ defmodule Muex.ConfigTest do
 
   describe "--mutator-paths" do
     test "custom mutator from external path is discovered" do
-      dir =
-        Path.join(System.tmp_dir!(), "muex_custom_mutators_#{System.unique_integer([:positive])}")
-
+      id = System.unique_integer([:positive])
+      mod = Module.concat([Muex, Mutator, :"TestNoop#{id}"])
+      dir = Path.join(System.tmp_dir!(), "muex_custom_mutators_#{id}")
       File.mkdir_p!(dir)
 
       File.write!(Path.join(dir, "noop_mutator.ex"), """
-      defmodule Muex.Mutator.TestNoop do
+      defmodule #{inspect(mod)} do
         @behaviour Muex.Mutator
 
         @impl true
@@ -537,33 +537,36 @@ defmodule Muex.ConfigTest do
       end
       """)
 
-      assert {:ok, config} = Config.from_args(["--mutator-paths", dir])
-      assert Enum.any?(config.mutators, &(&1 == Muex.Mutator.TestNoop))
-    after
-      :code.purge(Muex.Mutator.TestNoop)
-      :code.delete(Muex.Mutator.TestNoop)
+      try do
+        assert {:ok, config} = Config.from_args(["--mutator-paths", dir])
+        assert Enum.any?(config.mutators, &(&1 == mod))
+      after
+        :code.purge(mod)
+        :code.delete(mod)
+        File.rm_rf!(dir)
+      end
     end
 
     test "non-mutator files in path are ignored" do
-      dir =
-        Path.join(
-          System.tmp_dir!(),
-          "muex_custom_non_mutator_#{System.unique_integer([:positive])}"
-        )
-
+      id = System.unique_integer([:positive])
+      mod = Module.concat([Muex, TestHelper, :"NotAMutator#{id}"])
+      dir = Path.join(System.tmp_dir!(), "muex_custom_non_mutator_#{id}")
       File.mkdir_p!(dir)
 
       File.write!(Path.join(dir, "helper.ex"), """
-      defmodule Muex.TestHelper.NotAMutator do
+      defmodule #{inspect(mod)} do
         def hello, do: :world
       end
       """)
 
-      assert {:ok, config} = Config.from_args(["--mutator-paths", dir])
-      refute Enum.any?(config.mutators, &(&1 == Muex.TestHelper.NotAMutator))
-    after
-      :code.purge(Muex.TestHelper.NotAMutator)
-      :code.delete(Muex.TestHelper.NotAMutator)
+      try do
+        assert {:ok, config} = Config.from_args(["--mutator-paths", dir])
+        refute Enum.any?(config.mutators, &(&1 == mod))
+      after
+        :code.purge(mod)
+        :code.delete(mod)
+        File.rm_rf!(dir)
+      end
     end
 
     test "empty mutator-paths does not affect defaults" do
@@ -602,6 +605,53 @@ defmodule Muex.ConfigMirrorTest do
 
     assert {:error, msg} = Config.from_args([])
     assert msg =~ "lib"
+  end
+end
+
+defmodule Muex.ConfigMutatorsEnvTest do
+  use ExUnit.Case, async: false
+
+  alias Muex.Config
+
+  defmodule CustomMutator do
+    @behaviour Muex.Mutator
+
+    @impl true
+    def name, do: "CustomMutator"
+
+    @impl true
+    def description, do: "Test custom mutator registered via app env"
+
+    @impl true
+    def mutate(_ast, _context), do: []
+
+    @impl true
+    def supported_languages, do: [Muex.Language.Elixir]
+  end
+
+  setup do
+    on_exit(fn -> Application.delete_env(:muex, :mutators) end)
+  end
+
+  test "mutators configured via application env are included in defaults and selectable by CLI key" do
+    Application.put_env(:muex, :mutators, %{"custom" => CustomMutator})
+
+    assert {:ok, default_config} = Config.from_args([])
+    assert CustomMutator in default_config.mutators
+
+    assert {:ok, selected_config} = Config.from_args(["--mutators", "custom"])
+    assert selected_config.mutators == [CustomMutator]
+  end
+
+  test "mutators configured via application env can override built-in keys" do
+    Application.put_env(:muex, :mutators, %{"arithmetic" => CustomMutator})
+
+    assert {:ok, default_config} = Config.from_args([])
+    assert CustomMutator in default_config.mutators
+    refute Muex.Mutator.Arithmetic in default_config.mutators
+
+    assert {:ok, selected_config} = Config.from_args(["--mutators", "arithmetic"])
+    assert selected_config.mutators == [CustomMutator]
   end
 end
 

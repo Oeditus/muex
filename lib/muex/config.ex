@@ -6,29 +6,28 @@ defmodule Muex.Config do
   pipeline. Supports umbrella apps (`--app`), explicit test paths
   (`--test-paths`), and all existing flags.
 
-  ## Compile-Time Configuration
+  ## Application Configuration
 
-  Custom language adapters and mutators can be registered via
-  `Application.compile_env/3` in `config/config.exs` (or any imported
-  config file). These maps are merged into the built-in adapters/mutators
-  at compile time.
+  Custom language adapters, mutators, and mirrored directories can be
+  configured in `config/config.exs` (or any imported config file):
 
     * `:languages` - A `%{String.t() => module()}` map of additional
-      language adapters. Each key is the CLI name passed to `--language`
-      and the value is a module implementing the `Muex.Language` behaviour.
+      language adapters (read at compile time via `Application.compile_env/3`).
+      Each key is the CLI name passed to `--language` and the value is a
+      module implementing the `Muex.Language` behaviour.
 
           config :muex, languages: %{"lua" => MyApp.Language.Lua}
 
     * `:mutators` - A `%{String.t() => module()}` map of additional
-      mutators. Each key is the CLI name usable in `--mutators` and the
-      value is a module implementing the `Muex.Mutator` behaviour.
+      mutators (read at runtime via `Application.get_env/3`). Each key is
+      the CLI name usable in `--mutators` and the value is a module
+      implementing the `Muex.Mutator` behaviour.
 
           config :muex, mutators: %{"string" => MyApp.Mutator.String}
 
-  The built-in language adapters (`"elixir"`, `"erlang"`) and mutators
-  (`"arithmetic"`, `"comparison"`, `"boolean"`, `"literal"`,
-  `"function_call"`, `"conditional"`) are always available. Entries in the
-  compile-time maps override built-in entries with the same key.
+  Built-in language adapters (`"elixir"`, `"erlang"`) and all built-in
+  mutators discovered from `:muex` are always available. Entries in the
+  configured maps override built-in entries with the same key.
 
   ## CLI Options
 
@@ -407,13 +406,35 @@ defmodule Muex.Config do
 
   @doc false
   def all_mutators(extra_paths \\ [], language \\ Muex.Language.Elixir) do
+    configured = configured_mutators(language)
+
+    discovered_mutators(extra_paths, language)
+    |> Enum.reject(fn mod -> Map.has_key?(configured, mutator_key(mod)) end)
+    |> Kernel.++(Map.values(configured))
+    |> Enum.uniq()
+    |> Enum.sort_by(&Module.split/1)
+  end
+
+  defp discovered_mutators(extra_paths, language) do
     builtin = discover_mutators(:muex)
     external = load_external_mutators(extra_paths)
 
     (builtin ++ external)
     |> Enum.uniq()
     |> Enum.filter(fn mod -> language in mod.supported_languages() end)
-    |> Enum.sort_by(&Module.split/1)
+  end
+
+  defp configured_mutators(language) do
+    :muex
+    |> Application.get_env(:mutators, %{})
+    |> Enum.filter(fn {_name, mod} ->
+      Code.ensure_loaded?(mod) and mutator?(mod) and language in mod.supported_languages()
+    end)
+    |> Map.new()
+  end
+
+  defp mutator_key(mod) do
+    mod |> Module.split() |> List.last() |> Macro.underscore()
   end
 
   defp discover_mutators(app) do
@@ -450,10 +471,12 @@ defmodule Muex.Config do
   end
 
   defp mutator_map(extra_paths, language) do
-    Map.new(all_mutators(extra_paths, language), fn mod ->
-      key = mod |> Module.split() |> List.last() |> Macro.underscore()
-      {key, mod}
-    end)
+    base =
+      Map.new(discovered_mutators(extra_paths, language), fn mod ->
+        {mutator_key(mod), mod}
+      end)
+
+    Map.merge(base, configured_mutators(language))
   end
 
   defp resolve_mutators(nil, extra_paths, language, preset) do

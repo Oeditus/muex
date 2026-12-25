@@ -3,6 +3,30 @@ defmodule Muex.WorkerPoolTest do
 
   alias Muex.WorkerPool
 
+  describe "restore_backups/1" do
+    @tag :tmp_dir
+    test "restores .backup files across source extensions (.ex, .exs, .erl)", %{tmp_dir: tmp_dir} do
+      for {name, orig, backup} <- [
+            {"a.ex", "mutated ex", "original ex"},
+            {"b.exs", "mutated exs", "original exs"},
+            {"c.erl", "mutated erl", "original erl"}
+          ] do
+        path = Path.join(tmp_dir, name)
+        File.write!(path, orig)
+        File.write!(path <> ".backup", backup)
+      end
+
+      WorkerPool.restore_backups(tmp_dir)
+
+      assert File.read!(Path.join(tmp_dir, "a.ex")) == "original ex"
+      assert File.read!(Path.join(tmp_dir, "b.exs")) == "original exs"
+      assert File.read!(Path.join(tmp_dir, "c.erl")) == "original erl"
+      refute File.exists?(Path.join(tmp_dir, "a.ex.backup"))
+      refute File.exists?(Path.join(tmp_dir, "b.exs.backup"))
+      refute File.exists?(Path.join(tmp_dir, "c.erl.backup"))
+    end
+  end
+
   describe "start_link/1" do
     test "starts worker pool with default max_workers" do
       assert {:ok, pid} = WorkerPool.start_link()

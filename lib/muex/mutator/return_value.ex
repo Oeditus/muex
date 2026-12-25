@@ -26,7 +26,9 @@ defmodule Muex.Mutator.ReturnValue do
     - tuple → `{}`
     - everything else → `nil`
 
-  Skips functions whose return expression already matches the zero value.
+  When a return expression already matches its type's zero value (such as `0`,
+  `0.0`, `""`, `[]`, `%{}`, or `{}`), it falls back to `nil`. Only functions
+  that already return `nil` (or have no body) are skipped.
 
   Complements StatementDeletion: that mutator tests whether intermediate
   statements matter, this one tests whether the return value matters.

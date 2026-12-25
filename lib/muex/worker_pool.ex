@@ -112,7 +112,7 @@ defmodule Muex.WorkerPool do
   """
   def restore_backups(paths) when is_list(paths) do
     paths
-    |> Enum.flat_map(&Path.wildcard(Path.join(&1, "**/*.ex.backup")))
+    |> Enum.flat_map(&Path.wildcard(Path.join(&1, "**/*.backup")))
     |> Enum.each(fn backup_file ->
       original_file = String.replace_suffix(backup_file, ".backup", "")
       Logger.warning("Restoring #{original_file} from backup (previous run interrupted)")

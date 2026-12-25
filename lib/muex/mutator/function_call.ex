@@ -8,7 +8,7 @@ defmodule Muex.Mutator.FunctionCall do
   """
   @behaviour Muex.Mutator
 
-  @commutative_ops [:+, :*, :==, :!=, :===, :!==, :and, :or, :&&, :||]
+  @commutative_ops [:+, :*, :==, :!=, :===, :!==]
   @impl true
   def name do
     "FunctionCall"
@@ -88,15 +88,35 @@ defmodule Muex.Mutator.FunctionCall do
   end
 
   @impl true
-  def equivalent?(%{description: description, ast: {func, _, _}}) when is_atom(func) do
-    String.contains?(description, "swap arguments") and func in @commutative_ops
+  def equivalent?(%{description: description, ast: {func, _, [first, second]}})
+      when is_atom(func) do
+    String.contains?(description, "swap arguments") and
+      func in @commutative_ops and
+      pure_operand?(first) and pure_operand?(second)
   end
 
-  def equivalent?(%{description: description, ast: {{:., _, [_, func]}, _, _}}) do
-    String.contains?(description, "swap arguments") and func in @commutative_ops
+  def equivalent?(%{description: description, ast: {{:., _, [_, func]}, _, [first, second]}}) do
+    String.contains?(description, "swap arguments") and
+      func in @commutative_ops and
+      pure_operand?(first) and pure_operand?(second)
   end
 
   def equivalent?(_mutation), do: false
+
+  # Only operands proven side-effect-free (literals, bare variables, and pure
+  # containers) can be safely swapped in a commutative operator without changing
+  # evaluation order or raising behavior.
+  defp pure_operand?(val) when is_number(val) or is_atom(val) or is_binary(val), do: true
+
+  defp pure_operand?({name, meta, ctx}) when is_atom(name) and is_list(meta) and is_atom(ctx),
+    do: true
+
+  defp pure_operand?({:{}, _meta, elems}) when is_list(elems),
+    do: Enum.all?(elems, &pure_operand?/1)
+
+  defp pure_operand?({left, right}), do: pure_operand?(left) and pure_operand?(right)
+  defp pure_operand?(list) when is_list(list), do: Enum.all?(list, &pure_operand?/1)
+  defp pure_operand?(_other), do: false
 
   defp special_form?(func) do
     func in [

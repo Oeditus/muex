@@ -319,14 +319,38 @@ defmodule Muex.Mutator.FunctionCallTest do
   end
 
   describe "equivalent?/1" do
-    test "returns true for swapping arguments of commutative operators like +" do
+    test "returns true for swapping arguments of commutative operators with pure operands" do
+      for op <- [:+, :*, :==, :!=, :===, :!==] do
+        mutation = %{
+          description: "FunctionCall: swap arguments in #{op}()",
+          ast: {op, [], [{:b, [], Elixir}, {:a, [], Elixir}]},
+          mutator: FunctionCall
+        }
+
+        assert FunctionCall.equivalent?(mutation)
+      end
+    end
+
+    test "returns false for swapping arguments of short-circuit boolean operators" do
+      for op <- [:and, :or, :&&, :||] do
+        mutation = %{
+          description: "FunctionCall: swap arguments in #{op}()",
+          ast: {op, [], [{:b, [], Elixir}, {:a, [], Elixir}]},
+          mutator: FunctionCall
+        }
+
+        refute FunctionCall.equivalent?(mutation)
+      end
+    end
+
+    test "returns false for commutative operators with potentially side-effecting operands" do
       mutation = %{
         description: "FunctionCall: swap arguments in +()",
-        ast: {:+, [], [:b, :a]},
+        ast: {:+, [], [{:side_effect, [], []}, {:a, [], Elixir}]},
         mutator: FunctionCall
       }
 
-      assert FunctionCall.equivalent?(mutation)
+      refute FunctionCall.equivalent?(mutation)
     end
 
     test "returns false for when operator" do

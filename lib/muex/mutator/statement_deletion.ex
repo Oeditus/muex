@@ -34,8 +34,9 @@ defmodule Muex.Mutator.StatementDeletion do
   def supported_languages, do: [Muex.Language.Elixir, Muex.Language.Erlang]
 
   @impl true
-  def mutate({:__block__, meta, statements}, context) when length(statements) >= 2 do
-    last_idx = length(statements) - 1
+  def mutate({:__block__, meta, [_, _ | _] = statements}, context) do
+    count = length(statements)
+    last_idx = count - 1
 
     statements
     |> Enum.with_index()
@@ -49,7 +50,7 @@ defmodule Muex.Mutator.StatementDeletion do
 
       build_mutation(
         mutated_ast,
-        "delete statement #{idx + 1} of #{length(statements)}",
+        "delete statement #{idx + 1} of #{count}",
         context,
         stmt_line
       )
